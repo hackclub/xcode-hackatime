@@ -22,7 +22,7 @@ enum Installer {
     static var allStateFiles: [String] {
         [
             axPromptedMarker, Onboarding.trustedMarker, Onboarding.dismissedMarker,
-            Onboarding.regrantMarker, Onboarding.grantPendingMarker,
+            Onboarding.regrantMarker, Onboarding.grantPendingMarker, Onboarding.incompleteMarker,
             Onboarding.pidFile, KeySetup.pidFile, notifierApp,
         ]
     }
@@ -36,14 +36,14 @@ enum Installer {
     /// returns nil if the spawn failed (e.g. the binary is briefly missing
     /// during a reinstall)
     @discardableResult
-    static func spawnSelf(_ args: [String], discardOutput: Bool) -> Process? {
+    static func spawnSelf(_ args: [String]) -> Process? {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: selfExecutablePath)
         process.arguments = args
-        if discardOutput {
-            process.standardOutput = FileHandle.nullDevice
-            process.standardError = FileHandle.nullDevice
-        }
+        // windows outlive install; an inherited pipe would keep whoever is
+        // reading install's output (hackatime_setup) waiting until they close
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
         return (try? process.run()) != nil ? process : nil
     }
 
@@ -271,17 +271,15 @@ enum Installer {
             print("   \(setupURL) writes it for you.")
             // an invitation, never a gate: the window is closable and
             // tracking starts on its own the moment a key exists
-            spawnSelf(["setup-key"], discardOutput: false)
+            spawnSelf(["setup-key"])
         }
         print("Installed and started.")
         print("  agent:  \(installedBinary)")
         print("  plist:  \(plistPath)")
         print("  log:    \(logPath)")
         print("")
-        print("If Accessibility permission hasn't been granted yet, macOS will now")
-        print("show a prompt (or add 'xcode-hackatime' to System Settings → Privacy")
-        print("& Security → Accessibility - enable it there). Tracking begins the")
-        print("moment the permission is on; no restart needed.")
+        print("If xcode-hackatime can't read Xcode yet, a window now shows how to")
+        print("allow it. Tracking begins the moment it's allowed; no restart needed.")
         // install is an explicit user action, so the walkthrough window is
         // expected even with Xcode closed
         Onboarding.spawnIfNeeded(afterInstall: true)

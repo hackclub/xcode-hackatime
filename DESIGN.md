@@ -139,6 +139,20 @@ long-lived agent can never observe its own grant or revocation. Hence:
 - The onboarding window lives in its own process so it survives the
   relaunch cycle.
 
+**macOS 27.3 grants access per app.** The request shows no prompt any more; it
+only lists the agent under "Recently Requested" behind the pane's + button, so
+the agent repeats it on every untrusted start. `AXIsProcessTrusted()` is true
+as soon as *any* app is allowed, even when Xcode is missing or set to "Ask
+First", where every read fails with `kAXErrorAPIDisabled`. `XcodeAccess`
+therefore asks about Xcode's bundle ID, with the option looked up at runtime so
+older SDKs and systems keep working. Verified live on 27.3.1: the answer turns
+true only at "Always", a running process sees the change, and no
+`com.apple.accessibility.api` notification is posted, so the waiting agent polls
+in-process every second.
+
+The walkthrough asks for Xcode alone rather than "Override System Protections".
+It is all the agent needs, and it skips the five extra warnings.
+
 Reading the TCC SQLite database directly was considered and rejected: the
 Accessibility rows live in the SIP-protected system `TCC.db`, reading it
 requires Full Disk Access (a far heavier grant than the one being

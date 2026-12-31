@@ -30,7 +30,7 @@ enum Doctor {
         let trustDetail: String
         if lastGranted != nil || lastWaiting != nil {
             trusted = (lastGranted ?? -1) > (lastWaiting ?? -1)
-            trustDetail = trusted ? "granted" : "the agent is waiting for the toggle"
+            trustDetail = trusted ? "granted" : "the agent is waiting for permission"
         } else {
             // a healthy agent can be silent for hours; fall back to the
             // grant-cycle markers (grant-pending is touched while waiting
@@ -40,12 +40,14 @@ enum Doctor {
             trusted = !waitingNow && everTrusted
             trustDetail =
                 waitingNow
-                ? "the agent is waiting for the toggle"
+                ? "the agent is waiting for permission"
                 : (everTrusted ? "granted (agent quiet; inferred from state markers)" : "never granted")
         }
         check(
             trusted, "accessibility", trustDetail,
-            fix: "System Settings -> Privacy & Security -> Accessibility -> toggle xcode-hackatime off, then on")
+            fix: XcodeAccess.needsManualGrant
+                ? "System Settings -> Privacy & Security -> System & App Protection Override -> xcode-hackatime -> add Xcode and set it to Always"
+                : "System Settings -> Privacy & Security -> Accessibility -> toggle xcode-hackatime off, then on")
 
         let cliOK = FileManager.default.isExecutableFile(atPath: Installer.wakatimeCLIPath)
         check(

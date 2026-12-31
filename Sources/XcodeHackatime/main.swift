@@ -31,7 +31,7 @@ func logAndExit(_ message: String) -> Never {
 /// TCC state read by a brand-new process, immune to the per-process cache;
 /// nil means the check itself could not run, not "not trusted"
 func freshTrustCheck() -> Bool? {
-    guard let process = Installer.spawnSelf(["check-trust"], discardOutput: true) else { return nil }
+    guard let process = Installer.spawnSelf(["check-trust"]) else { return nil }
     process.waitUntilExit()
     // a crash or a signal is a failed check, not evidence of revocation
     guard process.terminationReason == .exit else { return nil }
@@ -52,16 +52,17 @@ func runAgent() -> Never {
     // path the user works on
     try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: Installer.logPath)
     Installer.trimLogIfNeeded()
-    if !AXIsProcessTrusted() {
+    if XcodeAccess.current != .granted {
         // prompt once per install: the untrusted agent exits and relaunches
         // continuously to read fresh TCC state, and re-prompting every
         // relaunch nags with popups. after the first prompt the row exists
         // in System Settings and the onboarding window carries instructions
         let promptMarker = Installer.axPromptedMarker
-        if !FileManager.default.fileExists(atPath: promptMarker) {
+        // from 27.3 on there is no popup to nag with, and the request is what
+        // lists us in the pane's + menu, so repeat it
+        if XcodeAccess.needsManualGrant || !FileManager.default.fileExists(atPath: promptMarker) {
             Installer.touchMarker(promptMarker)
-            let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
-            _ = AXIsProcessTrustedWithOptions(options)
+            XcodeAccess.request()
         }
         logLine("waiting for Accessibility permission...")
         // a trusted start that finds this marker posts the one-time
@@ -87,6 +88,18 @@ func runAgent() -> Never {
             Onboarding.spawnIfNeeded()
         }
         Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { _ in tick() }
+        if XcodeAccess.needsManualGrant {
+            // per-app changes post no axChangedNotification, but a running
+            // process sees them, so poll in-process. the marker tells the
+            // onboarding window which step is missing
+            Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in
+                switch XcodeAccess.current {
+                case .granted: logAndExit("permission granted; relaunching to pick it up")
+                case .incomplete: Installer.touchMarker(Onboarding.incompleteMarker)
+                case .none: Installer.consumeMarker(Onboarding.incompleteMarker)
+                }
+            }
+        }
         tick()
         Timer.scheduledTimer(withTimeInterval: 60, repeats: false) { _ in
             logAndExit("still not trusted; exiting so launchd can relaunch with fresh TCC state")
@@ -99,6 +112,7 @@ func runAgent() -> Never {
         Installer.postBanner("You're all set - Xcode time counts from now.")
     }
     Installer.consumeMarker(Onboarding.regrantMarker)
+    Installer.consumeMarker(Onboarding.incompleteMarker)
     // tells any onboarding window that tracking has started, so it dismisses
     Installer.touchMarker(Onboarding.trustedMarker)
     // a past window dismissal no longer applies once trusted; clear it so
@@ -168,7 +182,7 @@ switch command {
 case "run":
     runAgent()
 case "check-trust":
-    exit(AXIsProcessTrusted() ? 0 : 1)
+    exit(XcodeAccess.current == .granted ? 0 : 1)
 case "notify":
     Notifier.run(message: CommandLine.arguments.dropFirst(2).joined(separator: " "))
 case "doctor":

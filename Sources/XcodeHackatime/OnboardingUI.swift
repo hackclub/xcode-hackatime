@@ -8,16 +8,17 @@ enum OnboardingUI {
         var title: String
         var subtitle: String
         var steps: [String] = []
+        /// reassurance shown under the steps
+        var note: String?
         var buttonTitle: String?
         var buttonURL: URL?
         var footer: String
+        var width: CGFloat = 460
     }
-
-    static let width: CGFloat = 460
 
     static func makeWindow(_ content: Content) -> NSWindow {
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: width, height: 420),
+            contentRect: NSRect(x: 0, y: 0, width: content.width, height: 420),
             styleMask: [.titled, .closable, .fullSizeContentView],
             backing: .buffered, defer: false)
         window.titlebarAppearsTransparent = true
@@ -39,7 +40,7 @@ enum OnboardingUI {
             stack.bottomAnchor.constraint(equalTo: container.bottomAnchor),
             stack.leadingAnchor.constraint(equalTo: container.leadingAnchor),
             stack.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            container.widthAnchor.constraint(equalToConstant: width),
+            container.widthAnchor.constraint(equalToConstant: content.width),
         ])
         window.contentView = container
         window.setContentSize(stack.fittingSize)
@@ -69,15 +70,24 @@ enum OnboardingUI {
         subtitle.font = .systemFont(ofSize: 13)
         subtitle.textColor = .secondaryLabelColor
         subtitle.alignment = .center
-        subtitle.preferredMaxLayoutWidth = width - 88
+        subtitle.preferredMaxLayoutWidth = c.width - 88
         content.addArrangedSubview(subtitle)
         content.setCustomSpacing(22, after: subtitle)
 
         if !c.steps.isEmpty {
-            let card = stepsCard(c.steps)
+            let card = stepsCard(c.steps, width: c.width - 72)
             content.addArrangedSubview(card)
-            card.widthAnchor.constraint(equalToConstant: width - 72).isActive = true
+            card.widthAnchor.constraint(equalToConstant: c.width - 72).isActive = true
             content.setCustomSpacing(22, after: card)
+        }
+
+        if let text = c.note {
+            let note = NSTextField(wrappingLabelWithString: text)
+            note.font = .systemFont(ofSize: 12)
+            note.textColor = .secondaryLabelColor
+            note.preferredMaxLayoutWidth = c.width - 72
+            content.addArrangedSubview(note)
+            content.setCustomSpacing(22, after: note)
         }
 
         if let buttonTitle = c.buttonTitle {
@@ -99,7 +109,7 @@ enum OnboardingUI {
         return content
     }
 
-    private static func stepsCard(_ texts: [String]) -> NSView {
+    private static func stepsCard(_ texts: [String], width: CGFloat) -> NSView {
         let steps = NSStackView()
         steps.orientation = .vertical
         steps.alignment = .leading
@@ -129,8 +139,9 @@ enum OnboardingUI {
                 digit.centerXAnchor.constraint(equalTo: badge.centerXAnchor),
                 digit.centerYAnchor.constraint(equalTo: badge.centerYAnchor),
             ])
-            let label = NSTextField(labelWithString: text)
+            let label = NSTextField(wrappingLabelWithString: text)
             label.font = .systemFont(ofSize: 13)
+            label.preferredMaxLayoutWidth = width - 66
             row.addArrangedSubview(badge)
             row.addArrangedSubview(label)
             steps.addArrangedSubview(row)
@@ -162,7 +173,7 @@ enum OnboardingUI {
         successTitle: String,
         successSubtitle: String,
         onDismiss: @escaping (_ byUser: Bool) -> Never,
-        tick: (() -> Void)? = nil
+        tick: ((NSWindow) -> Void)? = nil
     ) -> Never {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
@@ -177,19 +188,55 @@ enum OnboardingUI {
                 onDismiss(!celebrating)
             }
             if celebrating { return }
-            tick?()
+            tick?(window)
             if isComplete() {
                 celebrating = true
                 apply(
                     .init(
                         icon: "checkmark.seal.fill", iconColor: .systemGreen,
-                        title: successTitle, subtitle: successSubtitle, footer: ""),
+                        title: successTitle, subtitle: successSubtitle, footer: "", width: content.width),
                     to: window)
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { onDismiss(false) }
             }
         }
         app.run()
         exit(0)
+    }
+
+    /// keep `window` next to System Settings instead of on top of it. moves
+    /// only when Settings moved, so the user can drag the window aside. window
+    /// bounds and owner names need no permission
+    private static var lastSettingsFrame: CGRect?
+    static func placeBesideSettings(_ window: NSWindow, force: Bool = false) {
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+        let pid = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.systempreferences")
+            .first?.processIdentifier
+        let frames = (list as? [[String: Any]] ?? []).compactMap { info -> CGRect? in
+            guard let pid, info[kCGWindowOwnerPID as String] as? pid_t == pid,
+                info[kCGWindowLayer as String] as? Int == 0,
+                let bounds = info[kCGWindowBounds as String] as? NSDictionary
+            else { return nil }
+            return CGRect(dictionaryRepresentation: bounds)
+        }
+        // the largest is the main window; the rest are its sheets
+        guard let settings = frames.max(by: { $0.width * $0.height < $1.width * $1.height }),
+            force || settings != lastSettingsFrame, let primary = NSScreen.screens.first
+        else { return }
+        lastSettingsFrame = settings
+        // CoreGraphics measures y down from the primary screen's top
+        let top = primary.frame.maxY - settings.minY
+        let screen =
+            NSScreen.screens.first { $0.frame.contains(CGPoint(x: settings.midX, y: top - settings.height / 2)) }
+            ?? primary
+        let area = screen.visibleFrame
+        // prefer the right. on a small screen overlap Settings' sidebar, which
+        // the steps never use, not the controls on the right
+        let gap: CGFloat = 12
+        let right = settings.maxX + gap
+        let fitsRight = right + window.frame.width <= area.maxX
+        let x = fitsRight ? right : max(area.minX, settings.minX - gap - window.frame.width)
+        let y = max(area.minY, min(top, area.maxY) - window.frame.height)
+        window.setFrameOrigin(CGPoint(x: x, y: y))
     }
 
     final class ButtonTarget: NSObject {

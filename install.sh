@@ -28,6 +28,5 @@ chmod +x "$TMP/xcode-hackatime"
 "$TMP/xcode-hackatime" install
 
 echo ""
-echo "Almost done! Enable it in:"
-echo "  System Settings -> Privacy & Security -> Accessibility -> xcode-hackatime"
+echo "Almost done! Follow the window that opened to let it see Xcode."
 echo "Then code in Xcode as usual - that's it!"

@@ -17,6 +17,11 @@ enum Onboarding {
     /// consumes it posts the one-time "tracking started" banner
     static var grantPendingMarker: String { Installer.installDir + "/.grant-pending" }
 
+    /// present while access is granted without Xcode set to "Always" (27.3+).
+    /// only the agent can tell: a window spawned by a terminal install is
+    /// TCC-attributed to the terminal
+    static var incompleteMarker: String { Installer.installDir + "/.ax-incomplete" }
+
     /// the onboard process holds an exclusive flock on the pid file and the
     /// kernel drops the lock when it dies, so unlike a pid check a stale
     /// file or recycled pid cannot fool this
@@ -56,7 +61,7 @@ enum Onboarding {
         }
         // spawn our own binary, not the installed copy; they differ when
         // running from a build directory during development
-        Installer.spawnSelf(["onboard"], discardOutput: false)
+        Installer.spawnSelf(["onboard"])
     }
 
     static func run() -> Int32 {
@@ -77,21 +82,11 @@ enum Onboarding {
             if sawXcode { finish(dismissedByUser: false) }
         }
 
+        let isIncomplete = { FileManager.default.fileExists(atPath: incompleteMarker) }
+        var showsIncomplete = isIncomplete()
         OnboardingUI.runWindow(
-            .init(
-                icon: "clock.badge.checkmark",
-                title: "One step to start tracking Xcode",
-                subtitle:
-                    "Hackatime needs Accessibility permission to see which file and line you're working on in Xcode. It never reads your keystrokes in other apps, and your code never leaves your Mac.",
-                steps: [
-                    "Click “Open Accessibility Settings” below",
-                    "Find “xcode-hackatime” in the list",
-                    regrant ? "Turn its toggle OFF, then ON (the update reset it)" : "Turn its toggle on",
-                ],
-                buttonTitle: "Open Accessibility Settings",
-                buttonURL: URL(
-                    string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"),
-                footer: "This window closes by itself once tracking starts."),
+            XcodeAccess.needsManualGrant
+                ? manualGrant(incomplete: showsIncomplete, regrant: regrant) : toggleGrant(regrant: regrant),
             pollEvery: 0.5,
             isComplete: {
                 guard let mtime = FileManager.default.modificationDate(atPath: trustedMarker) else { return false }
@@ -99,8 +94,66 @@ enum Onboarding {
             },
             successTitle: "You're all set!",
             successSubtitle: "Hackatime is tracking Xcode now. Happy hacking!",
-            onDismiss: { byUser in finish(dismissedByUser: byUser) }
+            onDismiss: { byUser in finish(dismissedByUser: byUser) },
+            tick: { window in
+                guard XcodeAccess.needsManualGrant else { return }
+                let changed = isIncomplete() != showsIncomplete
+                if changed {
+                    showsIncomplete.toggle()
+                    OnboardingUI.apply(manualGrant(incomplete: showsIncomplete, regrant: regrant), to: window)
+                }
+                OnboardingUI.placeBesideSettings(window, force: changed)
+            }
         )
+    }
+
+    private static let settingsURL = URL(
+        string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
+
+    /// macOS 27.3+: allow Xcode alone. "Override System Protections" works
+    /// too, but it hands over every app and adds five more warnings
+    private static func manualGrant(incomplete: Bool, regrant: Bool) -> OnboardingUI.Content {
+        let addSteps =
+            (regrant ? ["If “xcode-hackatime” is already listed, select it and click −"] : []) + [
+                "Click + under the list and pick “xcode-hackatime”",
+                "Click the blue “Choose Apps” button",
+                "Click +, pick Xcode, click “Add” and enter your password",
+                "Change “Ask First” to “Always” and enter your password again",
+            ]
+        return .init(
+            icon: "clock.badge.checkmark",
+            title: incomplete ? "Almost there" : "Let Hackatime see Xcode",
+            subtitle: incomplete
+                ? "Hackatime can't read Xcode yet. Xcode needs to be in its list and set to “Always”."
+                : "Hackatime needs your permission to see which file and line you're on in Xcode.",
+            steps: incomplete
+                ? [
+                    "Click ⓘ next to “xcode-hackatime”, if its list isn't open",
+                    "If Xcode is missing, click + and add it",
+                    "Change “Ask First” to “Always” and enter your password",
+                ] : addSteps,
+            note:
+                "You can ignore the warnings about your data. macOS shows them for every app that asks for this. Because you only pick Xcode, Hackatime can't read your other apps, and your code never leaves your Mac.",
+            buttonTitle: "Open System Settings",
+            buttonURL: settingsURL,
+            footer: "This window closes by itself once tracking starts.",
+            width: 380)
+    }
+
+    private static func toggleGrant(regrant: Bool) -> OnboardingUI.Content {
+        .init(
+            icon: "clock.badge.checkmark",
+            title: "One step to start tracking Xcode",
+            subtitle:
+                "Hackatime needs Accessibility permission to see which file and line you're working on in Xcode. It never reads your keystrokes in other apps, and your code never leaves your Mac.",
+            steps: [
+                "Click “Open Accessibility Settings” below",
+                "Find “xcode-hackatime” in the list",
+                regrant ? "Turn its toggle OFF, then ON (the update reset it)" : "Turn its toggle on",
+            ],
+            buttonTitle: "Open Accessibility Settings",
+            buttonURL: settingsURL,
+            footer: "This window closes by itself once tracking starts.")
     }
 
     /// NSApplication.terminate never returns, so cleanup cannot live after

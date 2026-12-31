@@ -343,4 +343,4 @@ final class HeartbeatEngine {
     }
 }
 
-let appVersion = "0.4.0"
+let appVersion = "0.5.0"
